@@ -19,7 +19,10 @@
   box-sizing: border-box;
 }
 
-html {
+html,
+body {
+  max-width: 100%;
+  overflow-x: hidden;
   scroll-behavior: smooth;
 }
 
@@ -36,10 +39,19 @@ h1, h2, h3, h4 {
 }
 
 .rc-container {
-  width: min(1160px, calc(100% - 44px));
+  width: 100%;
+  max-width: 1160px;
+  padding-left: 16px;
+  padding-right: 16px;
   margin: auto;
 }
 
+@media (min-width: 640px) {
+  .rc-container {
+    padding-left: 22px;
+    padding-right: 22px;
+  }
+}
 .topline {
   background: var(--navy);
   color: #dfe8f4;

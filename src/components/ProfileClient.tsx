@@ -63,7 +63,10 @@ export function ProfileClient({
     setMsg(null);
 
     if (!profile.resume_path && !resumeFile) {
-      setMsg({ type: "err", text: "Please upload your resume (PDF, max 2 MB) to enter the verification queue." });
+      setMsg({
+        type: "err",
+        text: "Please upload your resume (PDF, max 2 MB) to enter the verification queue.",
+      });
       return;
     }
 
@@ -180,15 +183,15 @@ export function ProfileClient({
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8 w-full min-w-0">
       {/* STATUS BANNER */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold text-[var(--navy)]">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm w-full min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-[var(--navy)] break-words">
               {profile.full_name || "Complete Your Candidate Profile"}
             </h1>
-            <p className="text-xs text-slate-500 mt-0.5">{profile.email}</p>
+            <p className="text-xs text-slate-500 mt-0.5 break-all">{profile.email}</p>
           </div>
           <VerificationBadge
             status={profile.verification_status}
@@ -198,13 +201,13 @@ export function ProfileClient({
 
         {/* Status Explanations */}
         {!profile.profile_completed && profile.verification_status === "pending" && (
-          <div className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          <div className="mt-4 p-3.5 sm:p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
             <strong>Action required:</strong> Fill out all details below and upload your PDF resume (max 2 MB) to enter the verification queue.
           </div>
         )}
 
         {profile.profile_completed && profile.verification_status === "pending" && (
-          <div className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+          <div className="mt-4 p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
             Your profile is in the human verification queue
             {queueNumber ? ` at Queue Position #${queueNumber}` : ""}. While pending, you can browse jobs,
             but <strong>Apply Now</strong> and <strong>Create Post</strong> unlock once Admin grants your Blue Tick.
@@ -212,8 +215,8 @@ export function ProfileClient({
         )}
 
         {profile.verification_status === "verified" && (
-          <div className="mt-4 p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
+          <div className="mt-4 p-3.5 sm:p-4 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex items-start sm:items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5 sm:mt-0" />
             <span>
               <strong>Blue Tick Active!</strong> You can now apply for jobs matching your profile and publish posts to the Recruitify community.
             </span>
@@ -222,19 +225,19 @@ export function ProfileClient({
 
         {/* REJECTED ALERT + APPEAL BOX */}
         {profile.verification_status === "rejected" && (
-          <div className="mt-5 p-5 rounded-xl bg-red-50 border border-red-200 space-y-4">
+          <div className="mt-5 p-3.5 sm:p-5 rounded-xl bg-red-50 border border-red-200 space-y-4 w-full min-w-0">
             <div className="flex items-start gap-2.5 text-red-800">
               <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-extrabold text-sm">Verification Rejected</h3>
-                <p className="text-xs mt-1">
+                <p className="text-xs mt-1 break-words">
                   <strong>Admin Reason:</strong>{" "}
                   {profile.rejection_reason || "Your profile did not meet verification requirements."}
                 </p>
               </div>
             </div>
 
-            <div className="bg-white border border-red-100 rounded-xl p-4 space-y-3">
+            <div className="bg-white border border-red-100 rounded-xl p-3.5 sm:p-4 space-y-3 w-full min-w-0">
               <h4 className="text-xs font-extrabold text-slate-700">
                 Question why your profile was rejected
               </h4>
@@ -244,7 +247,7 @@ export function ProfileClient({
                   {appeals.map((a) => (
                     <div
                       key={a.id}
-                      className={`p-3 rounded-lg text-xs ${
+                      className={`p-3 rounded-lg text-xs break-words ${
                         a.sender_role === "admin"
                           ? "bg-blue-50 text-blue-900 border border-blue-100"
                           : "bg-slate-50 text-slate-800 border border-slate-200"
@@ -261,22 +264,22 @@ export function ProfileClient({
 
               {profile.is_messaging_blocked ? (
                 <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 p-3 rounded-lg">
-                  <Lock className="w-4 h-4" />
+                  <Lock className="w-4 h-4 shrink-0" />
                   <span>Admin has disabled appeal messaging for your account.</span>
                 </div>
               ) : (
-                <form onSubmit={handleSendAppeal} className="flex gap-2">
+                <form onSubmit={handleSendAppeal} className="flex items-center gap-2 w-full min-w-0">
                   <input
                     type="text"
                     value={appealText}
                     onChange={(e) => setAppealText(e.target.value)}
-                    placeholder="Ask Admin about your rejection..."
-                    className="flex-1 border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--blue)]"
+                    placeholder="Ask Admin why..."
+                    className="min-w-0 flex-1 w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-[var(--blue)]"
                   />
                   <button
                     type="submit"
                     disabled={sendingAppeal || !appealText.trim()}
-                    className="rc-btn rc-btn-dark !py-2 !px-4 !text-xs"
+                    className="rc-btn rc-btn-dark !py-2 !px-3.5 !text-xs shrink-0"
                   >
                     <Send className="w-3.5 h-3.5" /> Send
                   </button>
@@ -288,11 +291,11 @@ export function ProfileClient({
       </div>
 
       {/* GRID: PROFILE FORM + MY APPLICATIONS */}
-      <div className="grid lg:grid-cols-[1.2fr_0.8fr] gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-6 items-start w-full min-w-0">
         {/* PROFILE FORM */}
         <form
           onSubmit={handleSaveProfile}
-          className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5"
+          className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm space-y-5 w-full min-w-0"
         >
           <h2 className="text-lg font-extrabold text-[var(--navy)]">
             Candidate Details & Resume
@@ -310,8 +313,8 @@ export function ProfileClient({
             </div>
           )}
 
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 w-full min-w-0">
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 FULL NAME *
               </label>
@@ -319,11 +322,11 @@ export function ProfileClient({
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 PHONE NUMBER *
               </label>
@@ -332,11 +335,11 @@ export function ProfileClient({
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+91 98XXXXXXXX"
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 PRIMARY SECTOR / INDUSTRY *
               </label>
@@ -344,7 +347,7 @@ export function ProfileClient({
                 required
                 value={sector}
                 onChange={(e) => setSector(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:border-[var(--blue)]"
               >
                 <option value="">Select your sector</option>
                 {SECTORS.map((s) => (
@@ -355,7 +358,7 @@ export function ProfileClient({
               </select>
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 TARGET JOB ROLE / TITLE *
               </label>
@@ -364,11 +367,11 @@ export function ProfileClient({
                 value={jobRole}
                 onChange={(e) => setJobRole(e.target.value)}
                 placeholder="e.g., Full-Stack Developer, Sales Manager"
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 EXPERIENCE (YEARS) *
               </label>
@@ -380,11 +383,11 @@ export function ProfileClient({
                 required
                 value={experienceYears}
                 onChange={(e) => setExperienceYears(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 PREFERRED LOCATION *
               </label>
@@ -392,7 +395,7 @@ export function ProfileClient({
                 required
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white outline-none focus:border-[var(--blue)]"
               >
                 <option value="">Select location</option>
                 {LOCATIONS.map((loc) => (
@@ -403,7 +406,7 @@ export function ProfileClient({
               </select>
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 KEY SKILLS (COMMA SEPARATED)
               </label>
@@ -411,11 +414,11 @@ export function ProfileClient({
                 value={skillsText}
                 onChange={(e) => setSkillsText(e.target.value)}
                 placeholder="e.g., React, Node.js, Sales Strategy, Operations"
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 SHORT BIO / SUMMARY
               </label>
@@ -424,17 +427,17 @@ export function ProfileClient({
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 placeholder="Briefly describe your background and career goals..."
-                className="w-full border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
+                className="w-full min-w-0 border border-slate-200 rounded-lg px-3 py-2.5 text-sm outline-none focus:border-[var(--blue)]"
               />
             </div>
 
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 min-w-0">
               <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
                 UPLOAD RESUME (PDF ONLY · MAX 2 MB) *
               </label>
-              <div className="border border-dashed border-slate-300 rounded-xl p-4 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs text-slate-600">
-                  <Upload className="w-4 h-4 text-[var(--blue)]" />
+              <div className="border border-dashed border-slate-300 rounded-xl p-3.5 sm:p-4 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full min-w-0">
+                <div className="flex items-center gap-2.5 text-xs text-slate-600 min-w-0 flex-1">
+                  <Upload className="w-4 h-4 text-[var(--blue)] shrink-0" />
                   <input
                     type="file"
                     accept="application/pdf"
@@ -447,7 +450,7 @@ export function ProfileClient({
                       }
                       setResumeFile(f);
                     }}
-                    className="text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-50 file:text-[var(--blue)] file:font-bold"
+                    className="w-full min-w-0 text-xs file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-50 file:text-[var(--blue)] file:font-bold"
                   />
                 </div>
                 {profile.resume_path && (
@@ -462,7 +465,7 @@ export function ProfileClient({
                 )}
               </div>
               {profile.resume_filename && (
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1 break-all">
                   Uploaded file: {profile.resume_filename}
                 </p>
               )}
@@ -483,9 +486,9 @@ export function ProfileClient({
         </form>
 
         {/* MY APPLICATIONS STATUS TRACKER */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 shadow-sm w-full min-w-0">
           <div className="flex items-center gap-2 mb-4">
-            <Briefcase className="w-5 h-5 text-[var(--blue)]" />
+            <Briefcase className="w-5 h-5 text-[var(--blue)] shrink-0" />
             <h2 className="text-lg font-extrabold text-[var(--navy)]">
               My Job Applications ({applications.length})
             </h2>
@@ -501,11 +504,11 @@ export function ProfileClient({
               {applications.map((app) => (
                 <div
                   key={app.id}
-                  className="p-4 rounded-xl border border-slate-200 bg-[#fafbfd]"
+                  className="p-3.5 sm:p-4 rounded-xl border border-slate-200 bg-[#fafbfd]"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-[var(--navy)]">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-extrabold text-[var(--navy)] break-words">
                         {app.jobs?.title || "Job Listing"}
                       </h3>
                       <p className="text-[11px] text-slate-500 mt-0.5">
