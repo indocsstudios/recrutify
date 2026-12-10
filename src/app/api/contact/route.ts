@@ -13,7 +13,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const to = process.env.BREVO_ADMIN_TO_EMAIL || process.env.BREVO_FROM_EMAIL || "director@recruitify.in";
+    const to =
+      process.env.BREVO_ADMIN_TO_EMAIL ||
+      process.env.BREVO_FROM_EMAIL ||
+      "director@recruitify.in";
+
+    const formattedMessage = String(message || "No message").replace(/\r?\n/g, "<br/>");
 
     await sendBrevoEmail({
       to,
@@ -28,8 +33,7 @@ export async function POST(request: Request) {
           <p><strong>Type:</strong> ${type}</p>
           <p><strong>Industry:</strong> ${sector || "Not specified"}</p>
           <hr />
-          <p><strong>Message:</strong><br/>${(message || "No message").replace(/
-/g, "<br/>")}</p>
+          <p><strong>Message:</strong><br/>${formattedMessage}</p>
         </div>
       `,
     });
