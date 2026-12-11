@@ -19,7 +19,7 @@ export function Navbar({ settings, profile }: NavbarProps) {
 
  const navItems = [
     ...(!profile ? [{ href: "/", label: "Home" }] : []),
-    { href: "/jobs", label: "Jobs" },
+    ...(profile?.role !== "admin" ? [{ href: "/jobs", label: "Jobs" }] : []),
     { href: "/posts", label: "Posts" },
     { href: "/consultant", label: "Consultant" },
     ...(profile && profile.role !== "admin"

@@ -12,6 +12,7 @@ export default async function PostsPage() {
 
   let profile: Profile | null = null;
   let myPendingPosts: Post[] = [];
+  let adminPendingPosts: Post[] = [];
   let likedPostIds: string[] = [];
 
   if (user) {
@@ -30,6 +31,18 @@ export default async function PostsPage() {
       .order("created_at", { ascending: false });
     myPendingPosts = (pending as Post[]) || [];
 
+    // 1. Admin ke liye saari pending posts (exact author FK ke saath)
+    if (profile?.role === "admin") {
+      const { data: allPending } = await supabase
+        .from("posts")
+        .select(
+          "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
+        )
+        .eq("status", "pending")
+        .order("created_at", { ascending: false });
+      adminPendingPosts = (allPending as unknown as Post[]) || [];
+    }
+
     const { data: likes } = await supabase
       .from("post_likes")
       .select("post_id")
@@ -37,20 +50,40 @@ export default async function PostsPage() {
     likedPostIds = (likes || []).map((l) => l.post_id);
   }
 
-  const { data: topPosts } = await supabase
+  // 2. Top Posts query (exact author FK ke saath)
+  const { data: topPostsRaw } = await supabase
     .from("posts")
-    .select("*, profiles(full_name, job_role, sector, verification_status, role)")
+    .select(
+      "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
+    )
     .eq("status", "approved")
     .order("likes_count", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(3);
+    .limit(12);
 
-  const { data: allPosts } = await supabase
+  // 3. All Posts query (exact author FK ke saath)
+  const { data: allPostsRaw } = await supabase
     .from("posts")
-    .select("*, profiles(full_name, job_role, sector, verification_status, role)")
+    .select(
+      "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
+    )
     .eq("status", "approved")
     .order("created_at", { ascending: false })
-    .limit(50);
+    .limit(60);
+
+  // Sirf Admin ya Verified users ki posts hi public feed mein dikhengi (Rejected users ki hide rahengi)
+  const isVisiblePublicPost = (p: Post) =>
+    p.is_admin_post ||
+    p.profiles?.role === "admin" ||
+    p.profiles?.verification_status === "verified";
+
+  const topPosts = ((topPostsRaw as unknown as Post[]) || [])
+    .filter(isVisiblePublicPost)
+    .slice(0, 3);
+
+  const allPosts = ((allPostsRaw as unknown as Post[]) || []).filter(
+    isVisiblePublicPost
+  );
 
   return (
     <div className="bg-[#f5f7fb] min-h-[80vh] py-12">
@@ -66,9 +99,10 @@ export default async function PostsPage() {
         </div>
 
         <PostsFeed
-          topPosts={(topPosts as unknown as Post[]) || []}
-          allPosts={(allPosts as unknown as Post[]) || []}
+          topPosts={topPosts}
+          allPosts={allPosts}
           myPendingPosts={myPendingPosts}
+          adminPendingPosts={adminPendingPosts}
           profile={profile}
           likedPostIds={likedPostIds}
         />

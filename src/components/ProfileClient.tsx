@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -57,6 +57,40 @@ export function ProfileClient({
   const [appeals, setAppeals] = useState<RejectionAppeal[]>(initialAppeals);
   const [appealText, setAppealText] = useState("");
   const [sendingAppeal, setSendingAppeal] = useState(false);
+
+  const appealEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Live Realtime updates for rejection appeal messages
+  useEffect(() => {
+    if (profile.verification_status !== "rejected") return;
+    const supabase = createClient();
+    const channel = supabase
+      .channel(`appeals-user-${profile.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "rejection_appeals",
+          filter: `user_id=eq.${profile.id}`,
+        },
+        (payload) => {
+          const incoming = payload.new as RejectionAppeal;
+          setAppeals((prev) =>
+            prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [profile.id, profile.verification_status]);
+
+  useEffect(() => {
+    appealEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [appeals.length]);
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();

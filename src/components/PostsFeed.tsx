@@ -5,7 +5,16 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { PostCard } from "@/components/PostCard";
 import type { Post, Profile } from "@/types/database";
-import { Flame, ImagePlus, Send, Lock, Clock } from "lucide-react";
+import {
+  Flame,
+  ImagePlus,
+  Send,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  X,
+} from "lucide-react";
 
 const MAX_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB
 
@@ -13,6 +22,7 @@ interface PostsFeedProps {
   topPosts: Post[];
   allPosts: Post[];
   myPendingPosts: Post[];
+  adminPendingPosts?: Post[];
   profile: Profile | null;
   likedPostIds: string[];
 }
@@ -21,16 +31,19 @@ export function PostsFeed({
   topPosts,
   allPosts,
   myPendingPosts,
+  adminPendingPosts = [],
   profile,
   likedPostIds,
 }: PostsFeedProps) {
   const router = useRouter();
   const likedSet = new Set(likedPostIds);
 
+  const [composerOpen, setComposerOpen] = useState(false);
   const [content, setContent] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [moderatingId, setModeratingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const canPost =
@@ -59,7 +72,7 @@ export function PostsFeed({
 
   async function handleCreatePost(e: React.FormEvent) {
     e.preventDefault();
-    if (!canPost || !content.trim()) return;
+    if (!canPost || !content.trim() || submitting) return;
     setFeedback(null);
     setSubmitting(true);
 
@@ -93,6 +106,7 @@ export function PostsFeed({
       setContent("");
       setImageFile(null);
       setPreview(null);
+      setComposerOpen(false);
       setFeedback({
         type: "ok",
         text: isAdmin
@@ -110,128 +124,140 @@ export function PostsFeed({
     }
   }
 
-  return (
-    <div className="space-y-10">
-      {/* CREATE POST COMPOSER */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
-        <h2 className="text-base font-extrabold text-[var(--navy)] mb-3">
-          Share with the Recruitify Network
-        </h2>
+  async function handleQuickModerate(postId: string, status: "approved" | "rejected") {
+    if (moderatingId) return;
+    setModeratingId(postId);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("posts").update({ status }).eq("id", postId);
+      if (error) {
+        alert(error.message);
+        return;
+      }
+      router.refresh();
+    } finally {
+      setModeratingId(null);
+    }
+  }
 
-        {!profile ? (
-          <p className="text-xs text-slate-500">
-            <a href="/login?next=/posts" className="text-[var(--blue)] font-bold underline">
-              Login
-            </a>{" "}
-            to like posts or submit your own once verified.
-          </p>
-        ) : !canPost ? (
-          <div className="flex items-center gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 p-3.5 rounded-xl">
-            <Lock className="w-4 h-4 shrink-0" />
-            <span>
-              Only <strong>Blue-Tick Verified</strong> users can create posts. Every user post is also reviewed by Admin before going live.
+  return (
+    <div className="space-y-8 relative">
+      {/* FEEDBACK BANNER */}
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 ${
+            feedback.type === "ok"
+              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+              : "bg-red-50 text-red-700 border border-red-200"
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} className="font-bold">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* USER'S OWN PENDING POSTS (Compact) */}
+      {profile?.role !== "admin" && myPendingPosts.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-sm">
+          <h3 className="text-xs font-extrabold text-slate-600 flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-amber-600" /> Your posts awaiting Admin review ({myPendingPosts.length})
+          </h3>
+          {myPendingPosts.map((mp) => (
+            <div
+              key={mp.id}
+              className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 flex justify-between gap-3"
+            >
+              <span className="text-slate-700 line-clamp-1">{mp.content}</span>
+              <span className="font-bold text-amber-700 shrink-0">In Queue</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ADMIN QUICK APPROVAL QUEUE */}
+      {profile?.role === "admin" && adminPendingPosts.length > 0 && (
+        <section className="bg-amber-50/80 border border-amber-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-amber-950 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-700" />
+              Posts Awaiting Your Approval ({adminPendingPosts.length})
+            </h2>
+            <span className="text-[11px] font-bold text-amber-800">
+              Approve to publish live
             </span>
           </div>
-        ) : (
-          <form onSubmit={handleCreatePost} className="space-y-3">
-            {feedback && (
+
+          <div className="grid md:grid-cols-2 gap-4">
+            {adminPendingPosts.map((post) => (
               <div
-                className={`p-3 rounded-xl text-xs font-semibold ${
-                  feedback.type === "ok"
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                    : "bg-red-50 text-red-700 border border-red-200"
-                }`}
+                key={post.id}
+                className="bg-white border border-amber-200 rounded-xl p-4 space-y-3 shadow-sm"
               >
-                {feedback.text}
-              </div>
-            )}
-
-            <textarea
-              rows={3}
-              required
-              maxLength={1500}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="Share a career insight, achievement, or industry update... (No comments, like-only verified feed)"
-              className="w-full border border-slate-200 rounded-xl p-3.5 text-sm outline-none focus:border-[var(--blue)]"
-            />
-
-            {preview && (
-              <div className="relative inline-block">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={preview}
-                  alt="Preview"
-                  className="max-h-48 rounded-xl border border-slate-200"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImageFile(null);
-                    setPreview(null);
-                  }}
-                  className="absolute top-2 right-2 bg-black/70 text-white text-[11px] px-2 py-0.5 rounded-full"
-                >
-                  Remove
-                </button>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer hover:text-[var(--blue)]">
-                <ImagePlus className="w-4 h-4" />
-                <span>Attach 1 Image (Max 1 MB)</span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={handleImageChange}
-                  className="hidden"
-                />
-              </label>
-
-              <button
-                type="submit"
-                disabled={submitting || !content.trim()}
-                className="rc-btn rc-btn-primary !py-2.5 !px-5"
-              >
-                <Send className="w-3.5 h-3.5" />
-                {submitting
-                  ? "Submitting..."
-                  : profile.role === "admin"
-                  ? "Publish Immediately"
-                  : "Submit for Admin Approval"}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* User's Own Pending Posts */}
-        {myPendingPosts.length > 0 && (
-          <div className="mt-5 pt-4 border-t border-slate-100 space-y-2">
-            <h3 className="text-xs font-extrabold text-slate-500 flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5" /> Your posts awaiting Admin review ({myPendingPosts.length})
-            </h3>
-            {myPendingPosts.map((mp) => (
-              <div
-                key={mp.id}
-                className="text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 flex justify-between gap-3"
-              >
-                <span className="text-slate-700 line-clamp-1">{mp.content}</span>
-                <span className="font-bold text-amber-700 shrink-0">In Queue</span>
+                <div className="flex justify-between text-xs">
+                  <b className="text-[var(--navy)]">
+                    {post.profiles?.full_name || "Verified Member"}
+                  </b>
+                  <span className="text-slate-400">
+                    {new Date(post.created_at).toLocaleDateString("en-IN")}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-700 whitespace-pre-line">{post.content}</p>
+                {post.image_url && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={post.image_url}
+                    alt="Pending attachment"
+                    className="max-h-40 rounded-lg border border-slate-100"
+                  />
+                )}
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={moderatingId === post.id}
+                    onClick={() => handleQuickModerate(post.id, "approved")}
+                    className="rc-btn bg-emerald-600 text-white !py-1.5 !px-3 !text-xs"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    {moderatingId === post.id ? "Working..." : "Approve & Publish"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={moderatingId === post.id}
+                    onClick={() => handleQuickModerate(post.id, "rejected")}
+                    className="rc-btn bg-red-50 text-red-700 border border-red-200 !py-1.5 !px-3 !text-xs"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Reject
+                  </button>
+                </div>
               </div>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
 
       {/* TOP POSTS SECTION */}
       {topPosts.length > 0 && (
         <section>
-          <div className="flex items-center gap-2 mb-4">
-            <Flame className="w-5 h-5 text-[var(--orange)]" />
-            <h2 className="text-xl font-extrabold text-[var(--navy)]">
-              Top Posts (Most Liked)
-            </h2>
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2">
+              <Flame className="w-5 h-5 text-[var(--orange)]" />
+              <h2 className="text-xl font-extrabold text-[var(--navy)]">
+                Top Posts (Most Liked)
+              </h2>
+            </div>
+
+            {canPost && (
+              <button
+                type="button"
+                onClick={() => setComposerOpen(true)}
+                className="rc-btn rc-btn-primary !py-2 !px-3.5 !text-xs shrink-0"
+                title="Create a new post"
+              >
+                <Plus className="w-4 h-4" /> New Post
+              </button>
+            )}
           </div>
           <div className="grid md:grid-cols-3 gap-5">
             {topPosts.map((post) => (
@@ -249,12 +275,24 @@ export function PostsFeed({
 
       {/* ALL APPROVED POSTS FEED */}
       <section>
-        <h2 className="text-xl font-extrabold text-[var(--navy)] mb-4">
-          Latest Verified Posts
-        </h2>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h2 className="text-xl font-extrabold text-[var(--navy)]">
+            Latest Verified Posts ({allPosts.length})
+          </h2>
+          {canPost && topPosts.length === 0 && (
+            <button
+              type="button"
+              onClick={() => setComposerOpen(true)}
+              className="rc-btn rc-btn-primary !py-2 !px-3.5 !text-xs shrink-0"
+            >
+              <Plus className="w-4 h-4" /> New Post
+            </button>
+          )}
+        </div>
+
         {allPosts.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-sm text-slate-500">
-            No approved posts yet. Verified users can submit the first one above!
+            No approved posts yet. Click the <strong>+</strong> button to publish the first one!
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-5">
@@ -269,6 +307,98 @@ export function PostsFeed({
           </div>
         )}
       </section>
+
+      {/* FLOATING + BUTTON (Bottom Right) */}
+      {canPost && (
+        <button
+          type="button"
+          onClick={() => setComposerOpen(true)}
+          aria-label="Create new post"
+          title="Create Post"
+          className="fixed bottom-6 right-6 z-40 w-14 h-14 rounded-full bg-[var(--blue)] text-white shadow-xl hover:scale-105 transition-transform grid place-items-center"
+        >
+          <Plus className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* CREATE POST MODAL */}
+      {composerOpen && canPost && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs grid place-items-center p-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-[var(--navy)]">
+                {profile.role === "admin" ? "Create Official Post" : "Create Verified Post"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setComposerOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreatePost} className="space-y-4">
+              <textarea
+                rows={4}
+                required
+                maxLength={1500}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+                placeholder="Share a career insight, achievement, or industry update..."
+                className="w-full border border-slate-200 rounded-xl p-3.5 text-sm outline-none focus:border-[var(--blue)]"
+              />
+
+              {preview && (
+                <div className="relative inline-block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={preview}
+                    alt="Preview"
+                    className="max-h-48 rounded-xl border border-slate-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageFile(null);
+                      setPreview(null);
+                    }}
+                    className="absolute top-2 right-2 bg-black/70 text-white text-[11px] px-2 py-0.5 rounded-full"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 cursor-pointer hover:text-[var(--blue)]">
+                  <ImagePlus className="w-4 h-4" />
+                  <span>Attach 1 Image (Max 1 MB)</span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleImageChange}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={submitting || !content.trim()}
+                  className="rc-btn rc-btn-primary !py-2.5 !px-5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {submitting
+                    ? "Submitting..."
+                    : profile.role === "admin"
+                    ? "Publish Immediately"
+                    : "Submit for Review"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

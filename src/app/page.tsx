@@ -17,14 +17,21 @@ export default async function HomePage() {
   const { data: topPostsData } = await supabase
     .from("posts")
     .select(
-      "*, profiles(full_name, job_role, sector, verification_status, role)"
+      "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
     )
     .eq("status", "approved")
     .order("likes_count", { ascending: false })
     .order("created_at", { ascending: false })
-    .limit(3);
+    .limit(10);
 
-  const topPosts = (topPostsData as unknown as Post[]) || [];
+  const topPosts = ((topPostsData as unknown as Post[]) || [])
+    .filter(
+      (p) =>
+        p.is_admin_post ||
+        p.profiles?.role === "admin" ||
+        p.profiles?.verification_status === "verified"
+    )
+    .slice(0, 3);
 
   // Fetch user's liked post IDs
   let likedIds = new Set<string>();

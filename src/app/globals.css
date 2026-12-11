@@ -124,6 +124,14 @@ h1, h2, h3, h4 {
   text-decoration: none;
 }
 
+.rc-btn:disabled,
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+  transform: none !important;
+}
+
 .rc-btn-primary {
   background: var(--blue);
   color: #fff;

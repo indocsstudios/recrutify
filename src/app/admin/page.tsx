@@ -49,7 +49,7 @@ export default async function AdminPage() {
       .order("applied_at", { ascending: false }),
     supabase
       .from("posts")
-      .select("*, profiles(full_name, job_role, sector, verification_status, role)")
+      .select("*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)")
       .order("created_at", { ascending: false }),
     supabase
       .from("admin_notifications")

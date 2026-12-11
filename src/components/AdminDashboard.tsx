@@ -16,6 +16,7 @@ import {
   type SiteSettings,
 } from "@/types/database";
 import { VerificationBadge } from "@/components/VerificationBadge";
+import { PostCard } from "@/components/PostCard";
 import {
   Bell,
   Users,
@@ -32,6 +33,7 @@ import {
   Trash2,
   Send,
   CheckCircle2,
+  X,
 } from "lucide-react";
 
 interface AdminDashboardProps {
@@ -58,7 +60,7 @@ export function AdminDashboard({
   const router = useRouter();
   const [tab, setTab] = useState<"profiles" | "jobs" | "posts" | "settings">("profiles");
 
-  // State
+  // Data state
   const [profiles, setProfiles] = useState<Profile[]>(initialProfiles);
   const [jobs, setJobs] = useState<Job[]>(initialJobs);
   const [applications, setApplications] = useState<JobApplication[]>(initialApplications);
@@ -66,6 +68,10 @@ export function AdminDashboard({
   const [notifications, setNotifications] = useState<AdminNotification[]>(initialNotifications);
   const [appeals, setAppeals] = useState<RejectionAppeal[]>(initialAppeals);
   const [settings, setSettings] = useState<SiteSettings>(initialSettings);
+
+  // Loading locks
+  const [busy, setBusy] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
 
   // Notification drawer
   const [showNotifs, setShowNotifs] = useState(false);
@@ -93,12 +99,12 @@ export function AdminDashboard({
     expires_at: "",
   });
 
-  // Admin Post form
+  // Admin Post modal state
+  const [showAdminPostModal, setShowAdminPostModal] = useState(false);
   const [adminPostContent, setAdminPostContent] = useState("");
   const [adminPostImage, setAdminPostImage] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
 
-  // Realtime subscription for live Admin Notifications
+  // Realtime subscription for live Admin Notifications & Appeal Messages
   useEffect(() => {
     const supabase = createClient();
     const channel = supabase
@@ -108,6 +114,16 @@ export function AdminDashboard({
         { event: "INSERT", schema: "public", table: "admin_notifications" },
         (payload) => {
           setNotifications((prev) => [payload.new as AdminNotification, ...prev]);
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "rejection_appeals" },
+        (payload) => {
+          const incoming = payload.new as RejectionAppeal;
+          setAppeals((prev) =>
+            prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
+          );
         }
       )
       .subscribe();
@@ -120,9 +136,15 @@ export function AdminDashboard({
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   async function markAllNotificationsRead() {
-    const supabase = createClient();
-    await supabase.from("admin_notifications").update({ is_read: true }).eq("is_read", false);
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      await supabase.from("admin_notifications").update({ is_read: true }).eq("is_read", false);
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   // ---- PROFILE ACTIONS ----
@@ -138,105 +160,149 @@ export function AdminDashboard({
   }
 
   async function verifyUser(userId: string) {
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("profiles")
-      .update({ verification_status: "verified", rejection_reason: null })
-      .eq("id", userId);
-    if (error) return alert(error.message);
-    setProfiles((prev) =>
-      prev.map((p) =>
-        p.id === userId ? { ...p, verification_status: "verified", rejection_reason: null } : p
-      )
-    );
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("profiles")
+        .update({ verification_status: "verified", rejection_reason: null })
+        .eq("id", userId);
+      if (error) return alert(error.message);
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === userId ? { ...p, verification_status: "verified", rejection_reason: null } : p
+        )
+      );
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function submitRejection(e: React.FormEvent) {
     e.preventDefault();
-    if (!rejectModalUser || !rejectReason.trim()) return;
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("profiles")
-      .update({
-        verification_status: "rejected",
-        rejection_reason: rejectReason.trim(),
-      })
-      .eq("id", rejectModalUser.id);
-    if (error) return alert(error.message);
+    if (!rejectModalUser || !rejectReason.trim() || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("profiles")
+        .update({
+          verification_status: "rejected",
+          rejection_reason: rejectReason.trim(),
+        })
+        .eq("id", rejectModalUser.id);
+      if (error) return alert(error.message);
 
-    setProfiles((prev) =>
-      prev.map((p) =>
-        p.id === rejectModalUser.id
-          ? { ...p, verification_status: "rejected", rejection_reason: rejectReason.trim() }
-          : p
-      )
-    );
-    setRejectModalUser(null);
-    setRejectReason("");
+      setProfiles((prev) =>
+        prev.map((p) =>
+          p.id === rejectModalUser.id
+            ? { ...p, verification_status: "rejected", rejection_reason: rejectReason.trim() }
+            : p
+        )
+      );
+
+      // Sync UI immediately: rejected user's applications also become rejected
+      setApplications((prev) =>
+        prev.map((a) =>
+          a.user_id === rejectModalUser.id ? { ...a, status: "rejected" } : a
+        )
+      );
+
+      setRejectModalUser(null);
+      setRejectReason("");
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function toggleBlockMessages(p: Profile) {
-    const supabase = createClient();
-    const nextVal = !p.is_messaging_blocked;
-    const { error } = await supabase
-      .from("profiles")
-      .update({ is_messaging_blocked: nextVal })
-      .eq("id", p.id);
-    if (error) return alert(error.message);
-    setProfiles((prev) =>
-      prev.map((x) => (x.id === p.id ? { ...x, is_messaging_blocked: nextVal } : x))
-    );
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const nextVal = !p.is_messaging_blocked;
+      const { error } = await supabase
+        .from("profiles")
+        .update({ is_messaging_blocked: nextVal })
+        .eq("id", p.id);
+      if (error) return alert(error.message);
+      setProfiles((prev) =>
+        prev.map((x) => (x.id === p.id ? { ...x, is_messaging_blocked: nextVal } : x))
+      );
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function blacklistUser(p: Profile) {
+    if (actionBusy) return;
     const reason = prompt(
       `Blacklist ${p.email}? They will never be able to sign up or log in with this email again. Enter reason:`,
       "Policy violation / invalid profile"
     );
     if (reason === null) return;
-    const res = await fetch("/api/admin/blacklist", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ userId: p.id, email: p.email, reason }),
-    });
-    const data = await res.json();
-    if (!res.ok) return alert(data.error || "Failed to blacklist");
-    alert(`${p.email} has been blacklisted.`);
-    setProfiles((prev) =>
-      prev.map((x) =>
-        x.id === p.id
-          ? {
-              ...x,
-              verification_status: "rejected",
-              rejection_reason: reason,
-              is_messaging_blocked: true,
-            }
-          : x
-      )
-    );
+    setActionBusy(true);
+    try {
+      const res = await fetch("/api/admin/blacklist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: p.id, email: p.email, reason }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || "Failed to blacklist");
+      alert(`${p.email} has been blacklisted.`);
+      setProfiles((prev) =>
+        prev.map((x) =>
+          x.id === p.id
+            ? {
+                ...x,
+                verification_status: "rejected",
+                rejection_reason: reason,
+                is_messaging_blocked: true,
+              }
+            : x
+        )
+      );
+      setApplications((prev) =>
+        prev.map((a) => (a.user_id === p.id ? { ...a, status: "rejected" } : a))
+      );
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function sendAdminAppealReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!appealUser || !adminReply.trim()) return;
-    const supabase = createClient();
-    const { data, error } = await supabase
-      .from("rejection_appeals")
-      .insert({
-        user_id: appealUser.id,
-        sender_role: "admin",
-        message: adminReply.trim(),
-      })
-      .select("*")
-      .single();
-    if (error) return alert(error.message);
-    setAppeals((prev) => [...prev, data as RejectionAppeal]);
-    setAdminReply("");
+    if (!appealUser || !adminReply.trim() || actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("rejection_appeals")
+        .insert({
+          user_id: appealUser.id,
+          sender_role: "admin",
+          message: adminReply.trim(),
+        })
+        .select("*")
+        .single();
+      if (error) return alert(error.message);
+      setAppeals((prev) =>
+        prev.some((x) => x.id === (data as RejectionAppeal).id)
+          ? prev
+          : [...prev, data as RejectionAppeal]
+      );
+      setAdminReply("");
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   // ---- JOB ACTIONS ----
   async function handleCreateJob(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     if (!newJob.expires_at) return alert("Please set an expiry date/time for this job.");
     setBusy(true);
     try {
@@ -283,55 +349,79 @@ export function AdminDashboard({
   }
 
   async function renewJobDate(jobId: string) {
+    if (actionBusy) return;
     const newDate = renewDates[jobId];
     if (!newDate) return alert("Choose a new future expiry date first.");
-    const supabase = createClient();
-    const iso = new Date(newDate).toISOString();
-    const { error } = await supabase
-      .from("jobs")
-      .update({ expires_at: iso, is_active: true })
-      .eq("id", jobId);
-    if (error) return alert(error.message);
-    setJobs((prev) =>
-      prev.map((j) => (j.id === jobId ? { ...j, expires_at: iso, is_active: true } : j))
-    );
-    alert("Job renewed and is live again!");
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const iso = new Date(newDate).toISOString();
+      const { error } = await supabase
+        .from("jobs")
+        .update({ expires_at: iso, is_active: true })
+        .eq("id", jobId);
+      if (error) return alert(error.message);
+      setJobs((prev) =>
+        prev.map((j) => (j.id === jobId ? { ...j, expires_at: iso, is_active: true } : j))
+      );
+      alert("Job renewed and is live again!");
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function updateApplicationStatus(
     appId: string,
     status: "shortlisted" | "rejected" | "applied"
   ) {
-    const supabase = createClient();
-    const { error } = await supabase
-      .from("job_applications")
-      .update({ status, updated_at: new Date().toISOString() })
-      .eq("id", appId);
-    if (error) return alert(error.message);
-    setApplications((prev) =>
-      prev.map((a) => (a.id === appId ? { ...a, status } : a))
-    );
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("job_applications")
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq("id", appId);
+      if (error) return alert(error.message);
+      setApplications((prev) =>
+        prev.map((a) => (a.id === appId ? { ...a, status } : a))
+      );
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   // ---- POST ACTIONS ----
   async function moderatePost(postId: string, status: "approved" | "rejected") {
-    const supabase = createClient();
-    const { error } = await supabase.from("posts").update({ status }).eq("id", postId);
-    if (error) return alert(error.message);
-    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, status } : p)));
+    if (actionBusy) return;
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("posts").update({ status }).eq("id", postId);
+      if (error) return alert(error.message);
+      setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, status } : p)));
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function deletePost(postId: string) {
+    if (actionBusy) return;
     if (!confirm("Delete this post permanently?")) return;
-    const supabase = createClient();
-    const { error } = await supabase.from("posts").delete().eq("id", postId);
-    if (error) return alert(error.message);
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setActionBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("posts").delete().eq("id", postId);
+      if (error) return alert(error.message);
+      setPosts((prev) => prev.filter((p) => p.id !== postId));
+    } finally {
+      setActionBusy(false);
+    }
   }
 
   async function handleAdminCreatePost(e: React.FormEvent) {
     e.preventDefault();
-    if (!adminPostContent.trim()) return;
+    if (!adminPostContent.trim() || busy) return;
     setBusy(true);
     try {
       const supabase = createClient();
@@ -359,13 +449,16 @@ export function AdminDashboard({
           status: "approved",
           is_admin_post: true,
         })
-        .select("*, profiles(full_name, job_role, sector, verification_status, role)")
+        .select(
+          "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
+        )
         .single();
       if (error) throw new Error(error.message);
 
       setPosts((prev) => [data as unknown as Post, ...prev]);
       setAdminPostContent("");
       setAdminPostImage(null);
+      setShowAdminPostModal(false);
       alert("Official admin post is now live!");
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "Failed to publish post");
@@ -392,6 +485,7 @@ export function AdminDashboard({
 
   async function saveSettings(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     try {
       const supabase = createClient();
@@ -437,6 +531,15 @@ export function AdminDashboard({
   const selectedJobObj = jobs.find((j) => j.id === selectedJobId) || null;
   const shortlistedCount = selectedJobApps.filter((a) => a.status === "shortlisted").length;
 
+  const pendingPosts = posts.filter((p) => p.status === "pending");
+  const livePosts = posts.filter(
+    (p) =>
+      p.status === "approved" &&
+      (p.is_admin_post ||
+        p.profiles?.role === "admin" ||
+        p.profiles?.verification_status === "verified")
+  );
+
   return (
     <div className="space-y-6">
       {/* HEADER + NOTIFICATIONS */}
@@ -468,6 +571,7 @@ export function AdminDashboard({
                 <b className="text-xs text-[var(--navy)]">Live Admin Alerts</b>
                 {unreadCount > 0 && (
                   <button
+                    disabled={actionBusy}
                     onClick={markAllNotificationsRead}
                     className="text-[11px] font-bold text-[var(--blue)] hover:underline"
                   >
@@ -504,9 +608,13 @@ export function AdminDashboard({
       {/* TABS */}
       <div className="flex flex-wrap gap-2">
         {[
-          { id: "profiles", label: `Profiles Queue (${candidateProfiles.filter((p) => p.verification_status === "pending").length})`, icon: Users },
+          {
+            id: "profiles",
+            label: `Profiles Queue (${candidateProfiles.filter((p) => p.verification_status === "pending").length})`,
+            icon: Users,
+          },
           { id: "jobs", label: `Jobs & Shortlists (${jobs.length})`, icon: Briefcase },
-          { id: "posts", label: `Posts Queue (${posts.filter((p) => p.status === "pending").length})`, icon: FileText },
+          { id: "posts", label: `Posts Queue (${pendingPosts.length})`, icon: FileText },
           { id: "settings", label: "Site Theme & WhatsApp", icon: Palette },
         ].map((t) => {
           const Icon = t.icon;
@@ -538,7 +646,11 @@ export function AdminDashboard({
                     : "bg-white text-slate-600 border-slate-200"
                 }`}
               >
-                {f} ({f === "all" ? candidateProfiles.length : candidateProfiles.filter((p) => p.verification_status === f).length})
+                {f} (
+                {f === "all"
+                  ? candidateProfiles.length
+                  : candidateProfiles.filter((p) => p.verification_status === f).length}
+                )
               </button>
             ))}
           </div>
@@ -571,12 +683,16 @@ export function AdminDashboard({
                         </div>
                         <p className="text-xs text-slate-500 mt-1">
                           {p.email} · {p.phone || "No phone"} · {p.sector || "No sector"} ·{" "}
-                          {p.job_role || "No role"} ({p.experience_years || 0} yrs) · {p.location || "No location"}
+                          {p.job_role || "No role"} ({p.experience_years || 0} yrs) ·{" "}
+                          {p.location || "No location"}
                         </p>
                         {p.skills?.length > 0 && (
                           <div className="flex flex-wrap gap-1.5 mt-2">
                             {p.skills.map((sk) => (
-                              <span key={sk} className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">
+                              <span
+                                key={sk}
+                                className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full"
+                              >
                                 {sk}
                               </span>
                             ))}
@@ -599,6 +715,7 @@ export function AdminDashboard({
                         </button>
                         {p.verification_status !== "verified" && (
                           <button
+                            disabled={actionBusy}
                             onClick={() => verifyUser(p.id)}
                             className="rc-btn bg-blue-600 text-white hover:bg-blue-700 !py-2 !px-3 !text-xs"
                           >
@@ -606,6 +723,7 @@ export function AdminDashboard({
                           </button>
                         )}
                         <button
+                          disabled={actionBusy}
                           onClick={() => {
                             setRejectModalUser(p);
                             setRejectReason(p.rejection_reason || "");
@@ -623,6 +741,7 @@ export function AdminDashboard({
                           </button>
                         )}
                         <button
+                          disabled={actionBusy}
                           onClick={() => toggleBlockMessages(p)}
                           className="rc-btn rc-btn-light !py-2 !px-3 !text-xs"
                           title="Block or unblock user appeal messages"
@@ -631,6 +750,7 @@ export function AdminDashboard({
                           {p.is_messaging_blocked ? "Unblock Msgs" : "Block Msgs"}
                         </button>
                         <button
+                          disabled={actionBusy}
                           onClick={() => blacklistUser(p)}
                           className="rc-btn bg-slate-900 text-white hover:bg-black !py-2 !px-3 !text-xs"
                         >
@@ -657,7 +777,7 @@ export function AdminDashboard({
               Reject {rejectModalUser.full_name || rejectModalUser.email}
             </h3>
             <p className="text-xs text-slate-500">
-              Provide a valid reason. This will be shown to the candidate with a red verification alert.
+              Provide a valid reason. This will show a red alert on their profile, reject their active applications, and hide their posts.
             </p>
             <textarea
               required
@@ -670,20 +790,25 @@ export function AdminDashboard({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={actionBusy}
                 onClick={() => setRejectModalUser(null)}
                 className="rc-btn rc-btn-light"
               >
                 Cancel
               </button>
-              <button type="submit" className="rc-btn bg-red-600 text-white">
-                Confirm Reject
+              <button
+                type="submit"
+                disabled={actionBusy}
+                className="rc-btn bg-red-600 text-white"
+              >
+                {actionBusy ? "Rejecting..." : "Confirm Reject"}
               </button>
             </div>
           </form>
         </div>
       )}
 
-      {/* APPEALS THREAD MODAL */}
+      {/* APPEALS THREAD MODAL (LIVE) */}
       {appealUser && (
         <div className="fixed inset-0 bg-black/50 z-50 grid place-items-center p-4">
           <div className="bg-white rounded-2xl p-6 w-full max-w-lg space-y-4 shadow-2xl">
@@ -691,7 +816,10 @@ export function AdminDashboard({
               <h3 className="text-base font-extrabold text-[var(--navy)]">
                 Rejection Appeals — {appealUser.full_name || appealUser.email}
               </h3>
-              <button onClick={() => setAppealUser(null)} className="text-xs font-bold text-slate-500">
+              <button
+                onClick={() => setAppealUser(null)}
+                className="text-xs font-bold text-slate-500"
+              >
                 Close ✕
               </button>
             </div>
@@ -719,10 +847,14 @@ export function AdminDashboard({
                 value={adminReply}
                 onChange={(e) => setAdminReply(e.target.value)}
                 placeholder="Optional reply to candidate..."
-                className="flex-1 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
+                className="min-w-0 flex-1 border border-slate-200 rounded-xl px-3 py-2 text-xs outline-none"
               />
-              <button type="submit" className="rc-btn rc-btn-primary !py-2 !px-4 !text-xs">
-                <Send className="w-3.5 h-3.5" /> Reply
+              <button
+                type="submit"
+                disabled={actionBusy || !adminReply.trim()}
+                className="rc-btn rc-btn-primary !py-2 !px-4 !text-xs shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" /> {actionBusy ? "Sending..." : "Reply"}
               </button>
             </form>
           </div>
@@ -844,7 +976,7 @@ export function AdminDashboard({
               disabled={busy}
               className="rc-btn rc-btn-primary w-full justify-center"
             >
-              Publish Job Listing ↗
+              {busy ? "Publishing..." : "Publish Job Listing ↗"}
             </button>
           </form>
 
@@ -886,7 +1018,9 @@ export function AdminDashboard({
                     <div
                       key={j.id}
                       className={`bg-white border rounded-2xl p-4 shadow-sm ${
-                        selectedJobId === j.id ? "border-[var(--blue)] ring-2 ring-blue-100" : "border-slate-200"
+                        selectedJobId === j.id
+                          ? "border-[var(--blue)] ring-2 ring-blue-100"
+                          : "border-slate-200"
                       }`}
                     >
                       <div className="flex flex-wrap justify-between items-start gap-2">
@@ -916,6 +1050,7 @@ export function AdminDashboard({
                             className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
                           />
                           <button
+                            disabled={actionBusy}
                             onClick={() => renewJobDate(j.id)}
                             className="rc-btn rc-btn-primary !py-1.5 !px-3 !text-xs"
                           >
@@ -979,6 +1114,7 @@ export function AdminDashboard({
                             CV
                           </button>
                           <button
+                            disabled={actionBusy}
                             onClick={() => updateApplicationStatus(app.id, "shortlisted")}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                               app.status === "shortlisted"
@@ -989,6 +1125,7 @@ export function AdminDashboard({
                             Shortlist
                           </button>
                           <button
+                            disabled={actionBusy}
                             onClick={() => updateApplicationStatus(app.id, "rejected")}
                             className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                               app.status === "rejected"
@@ -1009,112 +1146,184 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* ==================== TAB 3: POSTS MODERATION & ADMIN POST ==================== */}
+      {/* ==================== TAB 3: POSTS MODERATION & PUBLIC FEED VIEW ==================== */}
       {tab === "posts" && (
-        <div className="grid lg:grid-cols-[0.85fr_1.15fr] gap-6 items-start">
-          <form
-            onSubmit={handleAdminCreatePost}
-            className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4"
-          >
+        <div className="space-y-8">
+          {/* Header with compact + Create Official Post button */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-extrabold text-[var(--navy)]">
-              Create Official Admin Post
+              Pending Posts Queue ({pendingPosts.length})
             </h2>
-            <p className="text-xs text-slate-500">
-              Admin posts publish immediately with an Official badge.
-            </p>
-            <textarea
-              required
-              rows={4}
-              value={adminPostContent}
-              onChange={(e) => setAdminPostContent(e.target.value)}
-              placeholder="Write an announcement, hiring drive update, or career tip..."
-              className="w-full border border-slate-200 rounded-xl p-3 text-sm outline-none"
-            />
-            <div>
-              <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
-                OPTIONAL IMAGE (MAX 1 MB)
-              </label>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={(e) => setAdminPostImage(e.target.files?.[0] || null)}
-                className="text-xs"
-              />
-            </div>
             <button
-              type="submit"
-              disabled={busy}
-              className="rc-btn rc-btn-primary w-full justify-center"
+              type="button"
+              onClick={() => setShowAdminPostModal(true)}
+              className="rc-btn rc-btn-primary !py-2 !px-4 !text-xs"
             >
-              Publish Official Post ↗
+              <Plus className="w-4 h-4" /> Create Official Post
             </button>
-          </form>
+          </div>
 
-          <div className="space-y-3">
-            <h2 className="text-lg font-extrabold text-[var(--navy)]">
-              Posts Queue & Published Feed ({posts.length})
-            </h2>
-            {posts.map((post) => (
-              <div
-                key={post.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-sm"
-              >
-                <div className="flex justify-between items-start gap-2">
-                  <div>
-                    <b className="text-sm text-[var(--navy)]">
-                      {post.profiles?.full_name || "User"}
-                    </b>
-                    <span
-                      className={`ml-2 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                        post.status === "approved"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : post.status === "rejected"
-                          ? "bg-red-100 text-red-700"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {post.status}
+          {pendingPosts.length === 0 ? (
+            <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-8 text-center text-xs text-slate-500">
+              No pending posts waiting for review.
+            </div>
+          ) : (
+            <div className="grid md:grid-cols-2 gap-4">
+              {pendingPosts.map((post) => (
+                <div
+                  key={post.id}
+                  className="bg-white border border-amber-200 rounded-2xl p-5 space-y-3 shadow-sm"
+                >
+                  <div className="flex justify-between items-start gap-2">
+                    <div>
+                      <b className="text-sm text-[var(--navy)]">
+                        {post.profiles?.full_name || "User"}
+                      </b>
+                      <span className="ml-2 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                        Pending
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-400">
+                      {new Date(post.created_at).toLocaleDateString("en-IN")}
                     </span>
                   </div>
-                  <span className="text-xs text-slate-400">♥ {post.likes_count} likes</span>
-                </div>
-
-                <p className="text-sm text-slate-700 whitespace-pre-line">{post.content}</p>
-                {post.image_url && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={post.image_url}
-                    alt="Post media"
-                    className="max-h-56 rounded-xl border border-slate-100"
-                  />
-                )}
-
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
-                  {post.status !== "approved" && (
+                  <p className="text-sm text-slate-700 whitespace-pre-line">{post.content}</p>
+                  {post.image_url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={post.image_url}
+                      alt="Post media"
+                      className="max-h-56 rounded-xl border border-slate-100"
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
                     <button
+                      disabled={actionBusy}
                       onClick={() => moderatePost(post.id, "approved")}
                       className="rc-btn bg-emerald-600 text-white !py-1.5 !px-3 !text-xs"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" /> Approve & Publish
                     </button>
-                  )}
-                  {post.status !== "rejected" && (
                     <button
+                      disabled={actionBusy}
                       onClick={() => moderatePost(post.id, "rejected")}
                       className="rc-btn bg-amber-50 text-amber-800 border border-amber-200 !py-1.5 !px-3 !text-xs"
                     >
                       Reject
                     </button>
-                  )}
-                  <button
-                    onClick={() => deletePost(post.id)}
-                    className="rc-btn bg-red-50 text-red-700 border border-red-200 !py-1.5 !px-3 !text-xs ml-auto"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Delete
-                  </button>
+                    <button
+                      disabled={actionBusy}
+                      onClick={() => deletePost(post.id)}
+                      className="rc-btn bg-red-50 text-red-700 border border-red-200 !py-1.5 !px-3 !text-xs ml-auto"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  </div>
                 </div>
+              ))}
+            </div>
+          )}
+
+          {/* ALL LIVE POSTS (EXACT PUBLIC FEED VIEW FOR ADMIN) */}
+          <div className="space-y-4 pt-4 border-t border-slate-200">
+            <h2 className="text-xl font-extrabold text-[var(--navy)]">
+              All Live Posts — Public Feed View ({livePosts.length})
+            </h2>
+            {livePosts.length === 0 ? (
+              <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center text-xs text-slate-500">
+                No approved live posts yet.
               </div>
-            ))}
+            ) : (
+              <div className="grid md:grid-cols-2 gap-5">
+                {livePosts.map((post) => (
+                  <div key={post.id} className="space-y-2">
+                    <PostCard
+                      post={post}
+                      currentUserId={adminProfile.id}
+                      initialLiked={false}
+                    />
+                    <div className="flex justify-end gap-2 px-1">
+                      <button
+                        disabled={actionBusy}
+                        onClick={() => moderatePost(post.id, "rejected")}
+                        className="text-xs font-bold text-amber-700 hover:underline"
+                      >
+                        Hide / Unpublish
+                      </button>
+                      <span className="text-slate-300">|</span>
+                      <button
+                        disabled={actionBusy}
+                        onClick={() => deletePost(post.id)}
+                        className="text-xs font-bold text-red-600 hover:underline"
+                      >
+                        Delete Post
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* CREATE OFFICIAL ADMIN POST MODAL */}
+      {showAdminPostModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 grid place-items-center p-4">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-[var(--navy)]">
+                Create Official Admin Post
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAdminPostModal(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Admin posts publish immediately with an Official badge.
+            </p>
+            <form onSubmit={handleAdminCreatePost} className="space-y-4">
+              <textarea
+                required
+                rows={4}
+                value={adminPostContent}
+                onChange={(e) => setAdminPostContent(e.target.value)}
+                placeholder="Write an announcement, hiring drive update, or career tip..."
+                className="w-full border border-slate-200 rounded-xl p-3 text-sm outline-none focus:border-[var(--blue)]"
+              />
+              <div>
+                <label className="text-[11px] font-extrabold text-slate-600 block mb-1">
+                  OPTIONAL IMAGE (MAX 1 MB)
+                </label>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e) => setAdminPostImage(e.target.files?.[0] || null)}
+                  className="text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setShowAdminPostModal(false)}
+                  className="rc-btn rc-btn-light"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy || !adminPostContent.trim()}
+                  className="rc-btn rc-btn-primary"
+                >
+                  {busy ? "Publishing..." : "Publish Official Post ↗"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
