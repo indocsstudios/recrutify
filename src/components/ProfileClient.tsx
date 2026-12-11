@@ -60,33 +60,85 @@ export function ProfileClient({
 
   const appealEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Live Realtime updates for rejection appeal messages
+  // Live Realtime updates for rejection appeal 
+
+  // Live Appeal Messages + Live Profile Status Sync
   useEffect(() => {
-    if (profile.verification_status !== "rejected") return;
     const supabase = createClient();
-    const channel = supabase
-      .channel(`appeals-user-${profile.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "rejection_appeals",
-          filter: `user_id=eq.${profile.id}`,
-        },
-        (payload) => {
-          const incoming = payload.new as RejectionAppeal;
-          setAppeals((prev) =>
-            prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
-          );
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    async function setupRealtime() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token);
+      }
+
+      if (!active) return;
+
+      channel = supabase
+        .channel(`appeals-user-${profile.id}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "rejection_appeals",
+            filter: `user_id=eq.${profile.id}`,
+          },
+          (payload) => {
+            const incoming = payload.new as RejectionAppeal;
+            setAppeals((prev) =>
+              prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
+            );
+          }
+        )
+        .subscribe();
+    }
+
+    setupRealtime();
+
+    const syncLive = async () => {
+      // 1. Sync latest appeal messages
+      if (profile.verification_status === "rejected") {
+        const { data: latestAppeals } = await supabase
+          .from("rejection_appeals")
+          .select("*")
+          .eq("user_id", profile.id)
+          .order("created_at", { ascending: true });
+        if (active && latestAppeals) {
+          setAppeals(latestAppeals as RejectionAppeal[]);
         }
-      )
-      .subscribe();
+      }
+
+      // 2. Sync live profile status (Verified / Rejected / Messaging Blocked)
+      const { data: latestProfile } = await supabase
+        .from("profiles")
+        .select("verification_status, rejection_reason, is_messaging_blocked")
+        .eq("id", profile.id)
+        .single();
+
+      if (active && latestProfile) {
+        setProfile((prev) => ({
+          ...prev,
+          verification_status: latestProfile.verification_status,
+          rejection_reason: latestProfile.rejection_reason,
+          is_messaging_blocked: latestProfile.is_messaging_blocked,
+        }));
+      }
+    };
+
+    const timer = setInterval(syncLive, 2500);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      clearInterval(timer);
+      if (channel) supabase.removeChannel(channel);
     };
   }, [profile.id, profile.verification_status]);
+
 
   useEffect(() => {
     appealEndRef.current?.scrollIntoView({ behavior: "smooth" });

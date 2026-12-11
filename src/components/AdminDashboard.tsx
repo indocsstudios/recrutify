@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -105,33 +105,105 @@ export function AdminDashboard({
   const [adminPostImage, setAdminPostImage] = useState<File | null>(null);
 
   // Realtime subscription for live Admin Notifications & Appeal Messages
+  const adminAppealEndRef = useRef<HTMLDivElement | null>(null);
+
+  // 1. Live Admin Notifications + Realtime with Auth Token
   useEffect(() => {
     const supabase = createClient();
-    const channel = supabase
-      .channel("admin-notifications-live")
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "admin_notifications" },
-        (payload) => {
-          setNotifications((prev) => [payload.new as AdminNotification, ...prev]);
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "rejection_appeals" },
-        (payload) => {
-          const incoming = payload.new as RejectionAppeal;
-          setAppeals((prev) =>
-            prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
-          );
-        }
-      )
-      .subscribe();
+    let active = true;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+
+    async function setupRealtime() {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        supabase.realtime.setAuth(session.access_token);
+      }
+
+      if (!active) return;
+
+      channel = supabase
+        .channel("admin-notifications-live")
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "admin_notifications" },
+          (payload) => {
+            const incoming = payload.new as AdminNotification;
+            setNotifications((prev) =>
+              prev.some((x) => x.id === incoming.id) ? prev : [incoming, ...prev]
+            );
+          }
+        )
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "rejection_appeals" },
+          (payload) => {
+            const incoming = payload.new as RejectionAppeal;
+            setAppeals((prev) =>
+              prev.some((x) => x.id === incoming.id) ? prev : [...prev, incoming]
+            );
+          }
+        )
+        .subscribe();
+    }
+
+    setupRealtime();
+
+    // Background fallback sync for notifications every 6s
+    const notifTimer = setInterval(async () => {
+      const { data } = await supabase
+        .from("admin_notifications")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(40);
+      if (active && data) setNotifications(data as AdminNotification[]);
+    }, 6000);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      clearInterval(notifTimer);
+      if (channel) supabase.removeChannel(channel);
     };
   }, []);
+
+  // 2. Live Appeal Chat Sync (har 2.5s jab Appeals modal open ho)
+  useEffect(() => {
+    if (!appealUser) return;
+    const supabase = createClient();
+    let active = true;
+
+    const fetchUserAppeals = async () => {
+      const { data } = await supabase
+        .from("rejection_appeals")
+        .select("*")
+        .eq("user_id", appealUser.id)
+        .order("created_at", { ascending: true });
+
+      if (active && data) {
+
+        setAppeals((prev) => {
+          const others = prev.filter((a) => a.user_id !== appealUser.id);
+          return [...others, ...(data as RejectionAppeal[])];
+        });
+      }
+    };
+
+    fetchUserAppeals();
+    const timer = setInterval(fetchUserAppeals, 2500);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [appealUser]);
+
+  // Auto-scroll to latest message inside Admin Appeals modal
+  useEffect(() => {
+    if (appealUser) {
+      adminAppealEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [appeals.length, appealUser]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -704,6 +776,8 @@ export function AdminDashboard({
                             <strong>Rejection Reason:</strong> {p.rejection_reason}
                           </p>
                         )}
+
+                        <div ref={adminAppealEndRef} />
                       </div>
 
                       <div className="flex flex-wrap gap-2">
