@@ -58,7 +58,18 @@ export function ProfileClient({
   const [appealText, setAppealText] = useState("");
   const [sendingAppeal, setSendingAppeal] = useState(false);
 
-  const appealEndRef = useRef<HTMLDivElement | null>(null);
+  
+  const userChatBoxRef = useRef<HTMLDivElement | null>(null);
+  const lastUserAppealId = appeals[appeals.length - 1]?.id;
+
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      const el = userChatBoxRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+  }, [lastUserAppealId]);
 
   // Live Realtime updates for rejection appeal 
 
@@ -140,9 +151,7 @@ export function ProfileClient({
   }, [profile.id, profile.verification_status]);
 
 
-  useEffect(() => {
-    appealEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [appeals.length]);
+  
 
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -328,8 +337,12 @@ export function ProfileClient({
                 Question why your profile was rejected
               </h4>
 
-              {appeals.length > 0 && (
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              
+                {appeals.length > 0 && (
+                <div
+                  ref={userChatBoxRef}
+                  className="space-y-2 max-h-56 overflow-y-auto pr-1 scroll-smooth"
+                >
                   {appeals.map((a) => (
                     <div
                       key={a.id}
@@ -347,6 +360,7 @@ export function ProfileClient({
                   ))}
                 </div>
               )}
+              
 
               {profile.is_messaging_blocked ? (
                 <div className="flex items-center gap-2 text-xs text-red-700 bg-red-50 p-3 rounded-lg">

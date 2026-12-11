@@ -199,11 +199,23 @@ export function AdminDashboard({
   }, [appealUser]);
 
   // Auto-scroll to latest message inside Admin Appeals modal
+  const adminChatBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const activeUserAppeals = appealUser
+    ? appeals.filter((a) => a.user_id === appealUser.id)
+    : [];
+  const lastAdminAppealId = activeUserAppeals[activeUserAppeals.length - 1]?.id;
+
+  // Auto-scroll chat box to bottom jab modal khule ya naya message aaye
   useEffect(() => {
-    if (appealUser) {
-      adminAppealEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [appeals.length, appealUser]);
+    if (!appealUser) return;
+    requestAnimationFrame(() => {
+      const el = adminChatBoxRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+  }, [appealUser, lastAdminAppealId]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
@@ -777,7 +789,6 @@ export function AdminDashboard({
                           </p>
                         )}
 
-                        <div ref={adminAppealEndRef} />
                       </div>
 
                       <div className="flex flex-wrap gap-2">
@@ -897,24 +908,27 @@ export function AdminDashboard({
                 Close ✕
               </button>
             </div>
-            <div className="max-h-64 overflow-y-auto space-y-2">
-              {appeals
-                .filter((a) => a.user_id === appealUser.id)
-                .map((a) => (
-                  <div
-                    key={a.id}
-                    className={`p-3 rounded-xl text-xs ${
-                      a.sender_role === "admin"
-                        ? "bg-blue-50 text-blue-900"
-                        : "bg-slate-100 text-slate-800"
-                    }`}
-                  >
-                    <b className="block mb-0.5">
-                      {a.sender_role === "admin" ? "You (Admin)" : appealUser.full_name || "User"}
-                    </b>
-                    {a.message}
-                  </div>
-                ))}
+            <div
+              ref={adminChatBoxRef}
+              className="max-h-64 overflow-y-auto space-y-2 pr-1 scroll-smooth"
+            >
+              {activeUserAppeals.map((a) => (
+                <div
+                  key={a.id}
+                  className={`p-3 rounded-xl text-xs ${
+                    a.sender_role === "admin"
+                      ? "bg-blue-50 text-blue-900"
+                      : "bg-slate-100 text-slate-800"
+                  }`}
+                >
+                  <b className="block mb-0.5">
+                    {a.sender_role === "admin"
+                      ? "You (Admin)"
+                      : appealUser.full_name || "User"}
+                  </b>
+                  {a.message}
+                </div>
+              ))}
             </div>
             <form onSubmit={sendAdminAppealReply} className="flex gap-2">
               <input
