@@ -80,6 +80,7 @@ export function Navbar({ settings, profile }: NavbarProps) {
               <Link
                 key={item.href}
                 href={item.href}
+                prefetch={true}
                 className={`transition-colors flex items-center gap-1.5 ${
                   active ? "text-[var(--blue)]" : "hover:text-[var(--blue)]"
                 }`}
