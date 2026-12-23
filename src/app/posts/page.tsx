@@ -6,32 +6,44 @@ export const dynamic = "force-dynamic";
 
 export default async function PostsPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+
+  // Step 1: User auth + saari approved posts ek saath parallel fetch karo
+  const [authRes, allPostsRes] = await Promise.all([
+    supabase.auth.getUser(),
+    supabase
+      .from("posts")
+      .select(
+        "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
+      )
+      .eq("status", "approved")
+      .order("created_at", { ascending: false })
+      .limit(60),
+  ]);
+
+  const user = authRes.data.user;
 
   let profile: Profile | null = null;
   let myPendingPosts: Post[] = [];
   let adminPendingPosts: Post[] = [];
   let likedPostIds: string[] = [];
 
+  // Step 2: Agar user logged in hai, toh uski profile, likes aur pending posts ek saath fetch karo
   if (user) {
-    const { data: p } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", user.id)
-      .single();
-    profile = (p as Profile) || null;
+    const [profileRes, myPendingRes, likesRes] = await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).single(),
+      supabase
+        .from("posts")
+        .select("*")
+        .eq("author_id", user.id)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false }),
+      supabase.from("post_likes").select("post_id").eq("user_id", user.id),
+    ]);
 
-    const { data: pending } = await supabase
-      .from("posts")
-      .select("*")
-      .eq("author_id", user.id)
-      .eq("status", "pending")
-      .order("created_at", { ascending: false });
-    myPendingPosts = (pending as Post[]) || [];
+    profile = (profileRes.data as Profile) || null;
+    myPendingPosts = (myPendingRes.data as Post[]) || [];
+    likedPostIds = (likesRes.data || []).map((l) => l.post_id);
 
-    // 1. Admin ke liye saari pending posts (exact author FK ke saath)
     if (profile?.role === "admin") {
       const { data: allPending } = await supabase
         .from("posts")
@@ -42,46 +54,14 @@ export default async function PostsPage() {
         .order("created_at", { ascending: false });
       adminPendingPosts = (allPending as unknown as Post[]) || [];
     }
-
-    const { data: likes } = await supabase
-      .from("post_likes")
-      .select("post_id")
-      .eq("user_id", user.id);
-    likedPostIds = (likes || []).map((l) => l.post_id);
   }
 
-  // 2. Top Posts query (exact author FK ke saath)
-  const { data: topPostsRaw } = await supabase
-    .from("posts")
-    .select(
-      "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
-    )
-    .eq("status", "approved")
-    .order("likes_count", { ascending: false })
-    .order("created_at", { ascending: false })
-    .limit(12);
-
-  // 3. All Posts query (exact author FK ke saath)
-  const { data: allPostsRaw } = await supabase
-    .from("posts")
-    .select(
-      "*, profiles!posts_author_id_fkey(full_name, job_role, sector, verification_status, role)"
-    )
-    .eq("status", "approved")
-    .order("created_at", { ascending: false })
-    .limit(60);
-
-  // Sirf Admin ya Verified users ki posts hi public feed mein dikhengi (Rejected users ki hide rahengi)
   const isVisiblePublicPost = (p: Post) =>
     p.is_admin_post ||
     p.profiles?.role === "admin" ||
     p.profiles?.verification_status === "verified";
 
-  const topPosts = ((topPostsRaw as unknown as Post[]) || [])
-    .filter(isVisiblePublicPost)
-    .slice(0, 3);
-
-  const allPosts = ((allPostsRaw as unknown as Post[]) || []).filter(
+  const allPosts = ((allPostsRes.data as unknown as Post[]) || []).filter(
     isVisiblePublicPost
   );
 
@@ -99,7 +79,6 @@ export default async function PostsPage() {
         </div>
 
         <PostsFeed
-          topPosts={topPosts}
           allPosts={allPosts}
           myPendingPosts={myPendingPosts}
           adminPendingPosts={adminPendingPosts}

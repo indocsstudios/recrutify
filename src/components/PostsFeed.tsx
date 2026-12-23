@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { PostCard } from "@/components/PostCard";
@@ -19,7 +19,6 @@ import {
 const MAX_IMAGE_BYTES = 1 * 1024 * 1024; // 1 MB
 
 interface PostsFeedProps {
-  topPosts: Post[];
   allPosts: Post[];
   myPendingPosts: Post[];
   adminPendingPosts?: Post[];
@@ -28,7 +27,6 @@ interface PostsFeedProps {
 }
 
 export function PostsFeed({
-  topPosts,
   allPosts,
   myPendingPosts,
   adminPendingPosts = [],
@@ -36,7 +34,11 @@ export function PostsFeed({
   likedPostIds,
 }: PostsFeedProps) {
   const router = useRouter();
-  const likedSet = new Set(likedPostIds);
+
+  // Single source of truth for live sync across Top Viral Post & All Posts
+  const [posts, setPosts] = useState<Post[]>(allPosts);
+  const [likedSet, setLikedSet] = useState<Set<string>>(() => new Set(likedPostIds));
+  const [busyLikeIds, setBusyLikeIds] = useState<Set<string>>(() => new Set());
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [content, setContent] = useState("");
@@ -46,8 +48,114 @@ export function PostsFeed({
   const [moderatingId, setModeratingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
+  useEffect(() => {
+    setPosts(allPosts);
+  }, [allPosts]);
+
+  // Live Realtime updates for likes_count across all viewers
+  useEffect(() => {
+    const supabase = createClient();
+    const channel = supabase
+      .channel("posts-live-feed")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "posts" },
+        (payload) => {
+          const updated = payload.new as Post;
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === updated.id
+                ? { ...p, likes_count: updated.likes_count, status: updated.status }
+                : p
+            )
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  // Sirf 1 sabse zyada liked viral post nikaalo (live recalculated)
+  const viralPost = useMemo(() => {
+    if (posts.length === 0) return null;
+    return [...posts].sort((a, b) => {
+      if ((b.likes_count || 0) !== (a.likes_count || 0)) {
+        return (b.likes_count || 0) - (a.likes_count || 0);
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    })[0];
+  }, [posts]);
+
   const canPost =
     profile && (profile.verification_status === "verified" || profile.role === "admin");
+
+  async function handleToggleLike(postId: string) {
+    if (!profile) {
+      router.push("/login?next=/posts");
+      return;
+    }
+    if (busyLikeIds.has(postId)) return;
+
+    const currentlyLiked = likedSet.has(postId);
+    const nextLiked = !currentlyLiked;
+
+    // 1. Lock button & optimistic instant update in BOTH Top Post & All Posts
+    setBusyLikeIds((prev) => new Set(prev).add(postId));
+    setLikedSet((prev) => {
+      const next = new Set(prev);
+      if (nextLiked) next.add(postId);
+      else next.delete(postId);
+      return next;
+    });
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, likes_count: Math.max(0, (p.likes_count || 0) + (nextLiked ? 1 : -1)) }
+          : p
+      )
+    );
+
+    const supabase = createClient();
+    try {
+      if (nextLiked) {
+        const { error } = await supabase
+          .from("post_likes")
+          .insert({ post_id: postId, user_id: profile.id });
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from("post_likes")
+          .delete()
+          .eq("post_id", postId)
+          .eq("user_id", profile.id);
+        if (error) throw error;
+      }
+    } catch {
+      // Revert on error
+      setLikedSet((prev) => {
+        const next = new Set(prev);
+        if (currentlyLiked) next.add(postId);
+        else next.delete(postId);
+        return next;
+      });
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === postId
+            ? { ...p, likes_count: Math.max(0, (p.likes_count || 0) + (currentlyLiked ? 1 : -1)) }
+            : p
+        )
+      );
+    } finally {
+      setBusyLikeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(postId);
+        return next;
+      });
+    }
+  }
 
   function handleImageChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] || null;
@@ -142,7 +250,6 @@ export function PostsFeed({
 
   return (
     <div className="space-y-8 relative">
-      {/* FEEDBACK BANNER */}
       {feedback && (
         <div
           className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 ${
@@ -158,7 +265,7 @@ export function PostsFeed({
         </div>
       )}
 
-      {/* USER'S OWN PENDING POSTS (Compact) */}
+      {/* USER'S OWN PENDING POSTS */}
       {profile?.role !== "admin" && myPendingPosts.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2 shadow-sm">
           <h3 className="text-xs font-extrabold text-slate-600 flex items-center gap-1.5">
@@ -237,15 +344,18 @@ export function PostsFeed({
         </section>
       )}
 
-      {/* TOP POSTS SECTION */}
-      {topPosts.length > 0 && (
+      {/* TOP POST (MOST LIKED — SIRF 1 VIRAL POST) */}
+      {viralPost && (
         <section>
           <div className="flex items-center justify-between gap-3 mb-4">
             <div className="flex items-center gap-2">
               <Flame className="w-5 h-5 text-[var(--orange)]" />
               <h2 className="text-xl font-extrabold text-[var(--navy)]">
-                Top Posts (Most Liked)
+                Top Post (Most Liked)
               </h2>
+              <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                #1 Viral
+              </span>
             </div>
 
             {canPost && (
@@ -253,22 +363,22 @@ export function PostsFeed({
                 type="button"
                 onClick={() => setComposerOpen(true)}
                 className="rc-btn rc-btn-primary !py-2 !px-3.5 !text-xs shrink-0"
-                title="Create a new post"
               >
                 <Plus className="w-4 h-4" /> New Post
               </button>
             )}
           </div>
-          <div className="grid md:grid-cols-3 gap-5">
-            {topPosts.map((post) => (
-              <PostCard
-                key={post.id}
-                post={post}
-                currentUserId={profile?.id || null}
-                initialLiked={likedSet.has(post.id)}
-                compact
-              />
-            ))}
+
+          <div className="max-w-2xl">
+            <PostCard
+              post={viralPost}
+              currentUserId={profile?.id || null}
+              initialLiked={likedSet.has(viralPost.id)}
+              controlledLiked={likedSet.has(viralPost.id)}
+              controlledLikesCount={viralPost.likes_count}
+              onToggleLike={handleToggleLike}
+              likeBusy={busyLikeIds.has(viralPost.id)}
+            />
           </div>
         </section>
       )}
@@ -277,9 +387,9 @@ export function PostsFeed({
       <section>
         <div className="flex items-center justify-between gap-3 mb-4">
           <h2 className="text-xl font-extrabold text-[var(--navy)]">
-            Latest Verified Posts ({allPosts.length})
+            Latest Verified Posts ({posts.length})
           </h2>
-          {canPost && topPosts.length === 0 && (
+          {canPost && !viralPost && (
             <button
               type="button"
               onClick={() => setComposerOpen(true)}
@@ -290,25 +400,29 @@ export function PostsFeed({
           )}
         </div>
 
-        {allPosts.length === 0 ? (
+        {posts.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-sm text-slate-500">
             No approved posts yet. Click the <strong>+</strong> button to publish the first one!
           </div>
         ) : (
           <div className="grid md:grid-cols-2 gap-5">
-            {allPosts.map((post) => (
+            {posts.map((post) => (
               <PostCard
                 key={post.id}
                 post={post}
                 currentUserId={profile?.id || null}
                 initialLiked={likedSet.has(post.id)}
+                controlledLiked={likedSet.has(post.id)}
+                controlledLikesCount={post.likes_count}
+                onToggleLike={handleToggleLike}
+                likeBusy={busyLikeIds.has(post.id)}
               />
             ))}
           </div>
         )}
       </section>
 
-      {/* FLOATING + BUTTON (Bottom Right) */}
+      {/* FLOATING + BUTTON */}
       {canPost && (
         <button
           type="button"

@@ -17,13 +17,37 @@ export default function ResetPasswordPage() {
 
   async function handleSendOtp(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError("");
     setLoading(true);
 
     try {
+      const cleanEmail = email.trim().toLowerCase();
+
+      // 1. Pehle database mein check karo ki email registered hai ya nahi
+      const checkRes = await fetch("/api/auth/check-email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: cleanEmail }),
+      });
+      const checkData = await checkRes.json();
+
+      if (checkData.blacklisted) {
+        setError(checkData.reason || "This email address has been blacklisted.");
+        setLoading(false);
+        return;
+      }
+
+      if (!checkData.exists) {
+        setError("No account found with this email address. Please sign up first.");
+        setLoading(false);
+        return;
+      }
+
+      // 2. Sirf registered email par hi OTP bhejo
       const supabase = createClient();
       const { error: resetErr } = await supabase.auth.resetPasswordForEmail(
-        email.trim().toLowerCase()
+        cleanEmail
       );
       if (resetErr) {
         setError(resetErr.message);

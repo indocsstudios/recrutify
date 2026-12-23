@@ -11,6 +11,11 @@ interface PostCardProps {
   currentUserId: string | null;
   initialLiked: boolean;
   compact?: boolean;
+  // Controlled props for live cross-section sync
+  controlledLiked?: boolean;
+  controlledLikesCount?: number;
+  onToggleLike?: (postId: string) => Promise<void> | void;
+  likeBusy?: boolean;
 }
 
 export function PostCard({
@@ -18,40 +23,56 @@ export function PostCard({
   currentUserId,
   initialLiked,
   compact = false,
+  controlledLiked,
+  controlledLikesCount,
+  onToggleLike,
+  likeBusy = false,
 }: PostCardProps) {
   const router = useRouter();
-  const [liked, setLiked] = useState(initialLiked);
-  const [likesCount, setLikesCount] = useState(post.likes_count || 0);
-  const [busy, setBusy] = useState(false);
+  const [localLiked, setLocalLiked] = useState(initialLiked);
+  const [localLikesCount, setLocalLikesCount] = useState(post.likes_count || 0);
+  const [localBusy, setLocalBusy] = useState(false);
+
+  const isControlled = typeof onToggleLike === "function";
+  const liked = isControlled ? Boolean(controlledLiked) : localLiked;
+  const likesCount = isControlled
+    ? (controlledLikesCount ?? post.likes_count ?? 0)
+    : localLikesCount;
+  const busy = isControlled ? likeBusy : localBusy;
 
   const authorName =
-    post.profiles?.full_name || (post.is_admin_post ? "Recruitify Official" : "Verified Member");
-  const authorRole =
-    post.is_admin_post
-      ? "Official Recruitify Update"
-      : [post.profiles?.job_role, post.profiles?.sector].filter(Boolean).join(" · ") ||
-        "Verified Candidate";
+    post.profiles?.full_name ||
+    (post.is_admin_post ? "Recruitify Official" : "Verified Member");
+  const authorRole = post.is_admin_post
+    ? "Official Recruitify Update"
+    : [post.profiles?.job_role, post.profiles?.sector].filter(Boolean).join(" · ") ||
+      "Verified Candidate";
 
-  async function toggleLike() {
+  async function handleLikeClick() {
     if (!currentUserId) {
       router.push("/login?next=/posts");
       return;
     }
     if (busy) return;
-    setBusy(true);
 
+    if (isControlled && onToggleLike) {
+      await onToggleLike(post.id);
+      return;
+    }
+
+    setLocalBusy(true);
     const supabase = createClient();
-    const nextLiked = !liked;
-    setLiked(nextLiked);
-    setLikesCount((c) => (nextLiked ? c + 1 : Math.max(0, c - 1)));
+    const nextLiked = !localLiked;
+    setLocalLiked(nextLiked);
+    setLocalLikesCount((c) => (nextLiked ? c + 1 : Math.max(0, c - 1)));
 
     if (nextLiked) {
       const { error } = await supabase
         .from("post_likes")
         .insert({ post_id: post.id, user_id: currentUserId });
       if (error) {
-        setLiked(false);
-        setLikesCount((c) => Math.max(0, c - 1));
+        setLocalLiked(false);
+        setLocalLikesCount((c) => Math.max(0, c - 1));
       }
     } else {
       const { error } = await supabase
@@ -60,11 +81,11 @@ export function PostCard({
         .eq("post_id", post.id)
         .eq("user_id", currentUserId);
       if (error) {
-        setLiked(true);
-        setLikesCount((c) => c + 1);
+        setLocalLiked(true);
+        setLocalLikesCount((c) => c + 1);
       }
     }
-    setBusy(false);
+    setLocalBusy(false);
   }
 
   return (
@@ -101,7 +122,7 @@ export function PostCard({
 
         <p
           className={`text-sm text-slate-700 whitespace-pre-line leading-relaxed ${
-            compact ? "line-clamp-4" : ""
+            compact ? "line-clamp-5" : ""
           }`}
         >
           {post.content}
@@ -113,17 +134,17 @@ export function PostCard({
             <img
               src={post.image_url}
               alt="Post attachment"
-              className={`w-full object-cover ${compact ? "max-h-52" : "max-h-96"}`}
+              className={`w-full object-cover ${compact ? "max-h-72" : "max-h-96"}`}
             />
           </div>
         )}
       </div>
 
-      {/* Like-only action bar (no comments, no dislike) */}
+      {/* Like-only action bar */}
       <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
         <button
           type="button"
-          onClick={toggleLike}
+          onClick={handleLikeClick}
           disabled={busy}
           className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${
             liked
